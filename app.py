@@ -2,129 +2,149 @@ import streamlit as st
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
+import seaborn as sns
+
 from sklearn.cluster import KMeans
 from sklearn.preprocessing import StandardScaler
 
-# -----------------------------
+# -------------------------------
 # App Title & Description
-# -----------------------------
+# -------------------------------
 st.set_page_config(page_title="Customer Segmentation Dashboard", layout="wide")
 
 st.title("🟢 Customer Segmentation Dashboard")
 st.write(
-    "This system uses **K-Means Clustering** to group customers based on their "
-    "purchasing behavior and similarities."
+    "This system uses **K-Means Clustering** to group customers based on their purchasing behavior and similarities."
 )
 
-# -----------------------------
-# Load Dataset
-# -----------------------------
-st.sidebar.header("📂 Data Upload")
+# -------------------------------
+# Upload Dataset
+# -------------------------------
+st.sidebar.header("📂 Upload Dataset")
 uploaded_file = st.sidebar.file_uploader("Upload CSV file", type=["csv"])
 
-if uploaded_file is not None:
-    df = pd.read_csv(uploaded_file)
-    st.subheader("📊 Dataset Preview")
-    st.dataframe(df.head())
+if uploaded_file is None:
+    st.info("Please upload a CSV file to proceed.")
+    st.stop()
 
-    # Select only numerical columns
-    numeric_cols = df.select_dtypes(include=np.number).columns.tolist()
+df = pd.read_csv(uploaded_file)
 
-    # -----------------------------
-    # Sidebar Controls
-    # -----------------------------
-    st.sidebar.header("⚙️ Clustering Controls")
+st.subheader("📊 Dataset Preview")
+st.dataframe(df.head())
 
-    feature_1 = st.sidebar.selectbox("Select Feature 1", numeric_cols)
-    feature_2 = st.sidebar.selectbox("Select Feature 2", numeric_cols)
+# -------------------------------
+# Select Numerical Features
+# -------------------------------
+numerical_columns = df.select_dtypes(include=["int64", "float64"]).columns.tolist()
 
-    k = st.sidebar.slider("Number of Clusters (K)", 2, 10, 3)
-    random_state = st.sidebar.number_input(
-        "Random State (Optional)", value=42, step=1
+st.sidebar.header("⚙️ Clustering Controls")
+
+selected_features = st.sidebar.multiselect(
+    "Select features for clustering (min 2)",
+    numerical_columns,
+    default=numerical_columns[:2]
+)
+
+if len(selected_features) < 2:
+    st.warning("Please select at least **2 numerical features**.")
+    st.stop()
+
+# -------------------------------
+# Select K
+# -------------------------------
+k = st.sidebar.slider("Number of Clusters (K)", min_value=2, max_value=10, value=3)
+
+random_state = st.sidebar.number_input(
+    "Random State (optional)", min_value=0, max_value=1000, value=42
+)
+
+run = st.sidebar.button("🟦 Run Clustering")
+
+if not run:
+    st.info("Adjust parameters and click **Run Clustering**.")
+    st.stop()
+
+# -------------------------------
+# Data Scaling
+# -------------------------------
+X = df[selected_features]
+scaler = StandardScaler()
+X_scaled = scaler.fit_transform(X)
+
+# -------------------------------
+# K-Means Model
+# -------------------------------
+kmeans = KMeans(n_clusters=k, random_state=random_state)
+df["Cluster"] = kmeans.fit_predict(X_scaled)
+
+# -------------------------------
+# Visualization Feature Selection
+# -------------------------------
+st.subheader("📈 Cluster Visualization")
+
+col1, col2 = st.columns(2)
+
+with col1:
+    x_axis = st.selectbox("X-axis Feature", selected_features)
+
+with col2:
+    y_axis = st.selectbox(
+        "Y-axis Feature", [f for f in selected_features if f != x_axis]
     )
 
-    run_btn = st.sidebar.button("🟦 Run Clustering")
+# -------------------------------
+# Scatter Plot
+# -------------------------------
+fig, ax = plt.subplots(figsize=(8, 6))
 
-    # -----------------------------
-    # Run K-Means
-    # -----------------------------
-    if run_btn:
-        X = df[[feature_1, feature_2]]
+sns.scatterplot(
+    x=df[x_axis],
+    y=df[y_axis],
+    hue=df["Cluster"],
+    palette="tab10",
+    ax=ax
+)
 
-        scaler = StandardScaler()
-        X_scaled = scaler.fit_transform(X)
+centers = scaler.inverse_transform(kmeans.cluster_centers_)
 
-        kmeans = KMeans(n_clusters=k, random_state=random_state)
-        clusters = kmeans.fit_predict(X_scaled)
+ax.scatter(
+    centers[:, selected_features.index(x_axis)],
+    centers[:, selected_features.index(y_axis)],
+    s=250,
+    c="black",
+    marker="X",
+    label="Cluster Centers"
+)
 
-        df["Cluster"] = clusters
+ax.set_title("Customer Clusters")
+ax.legend()
+st.pyplot(fig)
 
-        # -----------------------------
-        # Visualization Section
-        # -----------------------------
-        st.subheader("📈 Cluster Visualization")
+# -------------------------------
+# Cluster Summary
+# -------------------------------
+st.subheader("📋 Cluster Summary")
 
-        fig, ax = plt.subplots()
-        scatter = ax.scatter(
-            X[feature_1],
-            X[feature_2],
-            c=clusters,
-            cmap="viridis"
-        )
+summary = df.groupby("Cluster")[selected_features].mean()
+summary["Customer Count"] = df.groupby("Cluster").size()
 
-        centers = scaler.inverse_transform(kmeans.cluster_centers_)
-        ax.scatter(
-            centers[:, 0],
-            centers[:, 1],
-            marker="X",
-            s=200
-        )
+st.dataframe(summary)
 
-        ax.set_xlabel(feature_1)
-        ax.set_ylabel(feature_2)
-        ax.set_title("K-Means Clustering Result")
+# -------------------------------
+# Business Interpretation
+# -------------------------------
+st.subheader("💡 Business Interpretation")
 
-        st.pyplot(fig)
+for cluster_id in summary.index:
+    st.write(
+        f"🟢 **Cluster {cluster_id}**: Customers with similar purchasing patterns "
+        f"across selected features. Suitable for targeted marketing strategies."
+    )
 
-        # -----------------------------
-        # Cluster Summary Section
-        # -----------------------------
-        st.subheader("📋 Cluster Summary")
-
-        summary = (
-            df.groupby("Cluster")[[feature_1, feature_2]]
-            .agg(["mean", "count"])
-            .reset_index()
-        )
-
-        summary.columns = ["Cluster", f"{feature_1} Avg", f"{feature_1} Count",
-                           f"{feature_2} Avg", f"{feature_2} Count"]
-
-        st.dataframe(summary)
-
-        # -----------------------------
-        # Business Interpretation
-        # -----------------------------
-        st.subheader("💡 Business Interpretation")
-
-        for i in range(k):
-            avg_f1 = df[df["Cluster"] == i][feature_1].mean()
-            avg_f2 = df[df["Cluster"] == i][feature_2].mean()
-
-            st.write(
-                f"🟢 **Cluster {i}**: Customers with average "
-                f"{feature_1} ≈ {avg_f1:.2f} and "
-                f"{feature_2} ≈ {avg_f2:.2f}. "
-                "These customers show similar purchasing behavior."
-            )
-
-        # -----------------------------
-        # User Guidance Box
-        # -----------------------------
-        st.info(
-            "Customers in the same cluster exhibit similar purchasing behaviour "
-            "and can be targeted with similar business strategies."
-        )
-
-else:
-    st.warning("⬅️ Please upload a CSV file to begin clustering.")
+# -------------------------------
+# User Guidance
+# -------------------------------
+st.info(
+    "📌 Customers in the same cluster exhibit similar purchasing behaviour and "
+    "can be targeted with similar business strategies."
+)
